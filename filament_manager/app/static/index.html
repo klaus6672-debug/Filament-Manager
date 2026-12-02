@@ -709,11 +709,12 @@ letter-spacing:1px;
 
             <div class="panel-body">
                 <form id="slotForm" onsubmit="return submitSlotForm(event)">
-                    <input id="manufacturer" name="manufacturer" placeholder="Hersteller" oninput="updateEmptySpoolWeight(); updateNetFilamentWeight();">
+                    <input id="manufacturer" name="manufacturer" list="manufacturerList" autocomplete="off" placeholder="Hersteller" onchange="normalizeManufacturerField()" oninput="updateEmptySpoolWeight(); updateNetFilamentWeight();">
 
                     <select id="material" name="material">
                         <option selected>PLA Basic</option>
                         <option>PLA Silk</option>
+                        <option>PLA Pure</option>
                         <option>PLA Matte</option>
                         <option>PLA Translucent</option>
                         <option>PLA Tough+</option>
@@ -732,7 +733,9 @@ letter-spacing:1px;
                         <input type="text" id="colorHex" value="#3AA6FF" placeholder="#RRGGBB">
                     </div>
 
-		    <input id="color_name" name="color_name" placeholder="Farbname" oninput="applyHexFromColorName()">
+		    <input id="color_name" name="color_name" list="colorNameList" autocomplete="off" placeholder="Farbname" onchange="normalizeColorNameField()" oninput="applyHexFromColorName(true)">
+                    <datalist id="manufacturerList"></datalist>
+                    <datalist id="colorNameList"></datalist>
 
                     <input id="gross_weight" placeholder="Gewogenes Gewicht (g)" type="number" min="0" oninput="updateNetFilamentWeight()">
 <input id="weight" name="weight" type="hidden">
@@ -986,6 +989,7 @@ async function loadSlots(){
         if(!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
         slotsData = data.slots || {};
+        refreshSuggestions();
         const cachedAt = res.headers.get("X-Cached-At");
         setConnectionState(res.headers.get("X-From-Cache") ? "cache" : "online", cachedAt);
         return true;
@@ -994,6 +998,46 @@ async function loadSlots(){
         setConnectionState("offline");
         return false;
     }
+}
+
+/* ---------- Vorschläge: Hersteller und Farbnamen aus dem eigenen Bestand merken ---------- */
+function titleCaseWords(text){
+    return String(text || "").split(/\s+/).filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
+}
+function knownManufacturers(){
+    const names = new Set(Object.keys(typeof filamentCatalog !== "undefined" ? filamentCatalog : {}));
+    Object.values(slotsData || {}).forEach(it => { if(it && it.manufacturer) names.add(String(it.manufacturer).trim()); });
+    return Array.from(names).filter(Boolean).sort((a, b) => a.localeCompare(b));
+}
+function knownColorNames(){
+    const names = new Set();
+    Object.values(slotsData || {}).forEach(it => { if(it && it.color_name) names.add(String(it.color_name).trim()); });
+    Object.keys(typeof colorHexMap !== "undefined" ? colorHexMap : {}).forEach(k => names.add(titleCaseWords(k)));
+    return Array.from(names).filter(Boolean).sort((a, b) => a.localeCompare(b));
+}
+function refreshSuggestions(){
+    const fill = (id, list) => {
+        const dl = document.getElementById(id);
+        if(!dl) return;
+        dl.innerHTML = "";
+        list.forEach(v => { const o = document.createElement("option"); o.value = v; dl.appendChild(o); });
+    };
+    fill("manufacturerList", knownManufacturers());
+    fill("colorNameList", knownColorNames());
+}
+// Schreibweise an bekannten Namen angleichen (ohne Rücksicht auf Groß-/Kleinschreibung und Leerzeichen)
+function matchKnown(value, list){
+    const key = String(value || "").toLowerCase().replace(/[\s_-]+/g, "");
+    if(!key) return "";
+    return list.find(n => n.toLowerCase().replace(/[\s_-]+/g, "") === key) || "";
+}
+function normalizeManufacturerField(){
+    const f = document.getElementById("manufacturer");
+    if(!f) return;
+    const v = f.value.trim();
+    f.value = matchKnown(v, knownManufacturers()) || v;
+    if(typeof updateEmptySpoolWeight === "function") updateEmptySpoolWeight();
+    if(typeof updateNetFilamentWeight === "function") updateNetFilamentWeight();
 }
 
 function setConnectionState(state, cachedAt){
@@ -1366,6 +1410,7 @@ const filamentMetersPerKg = {
     "PLA Basic": 335,
     "PLA Matte": 335,
     "PLA Silk": 335,
+    "PLA Pure": 335,
     "PLA Translucent": 335,
     "PLA Tough+": 335,
     "PLA+": 335,
@@ -2049,7 +2094,7 @@ document.getElementById("colorHex").addEventListener("input", function(){
     }
 });
 
-function normalizeColorName(name){
+function normalizeColorName(name, strict){
     const raw = String(name || "").trim();
     if(!raw) return "";
 
@@ -2192,7 +2237,18 @@ function normalizeColorName(name){
     };
 
     const key = raw.toLowerCase();
-    return map[key] || raw;
+    if(map[key]) return map[key];
+
+    // Bekannter Name (eigener Bestand oder Tabelle), egal wie geschrieben: "ivorywhite" -> "Ivory White"
+    const known = matchKnown(raw, knownColorNames());
+    if(known) return known;
+
+    // Zusammengeschrieben ("IvoryWhite") oder klein geschrieben ("blue gray") -> "Ivory White", "Blue Gray"
+    if(!strict){
+        const spaced = raw.replace(/([a-zäöüß])([A-ZÄÖÜ])/g, "$1 $2");
+        if(spaced === raw.toLowerCase() || spaced === raw.toUpperCase() || spaced !== raw) return titleCaseWords(spaced);
+    }
+    return raw;
 }
 const colorHexMap = {
     // neutrals
@@ -2269,14 +2325,16 @@ const colorHexMap = {
     "multicolor":"#FF00FF",
     "galaxy":"#222222",
 };
-function applyHexFromColorName(){
+function applyHexFromColorName(typing){
     const nameField = document.getElementById("color_name");
     if(!nameField) return;
 
-    const normalizedName = normalizeColorName(nameField.value);
+    // Beim Tippen nur bekannte Namen angleichen, nichts umformen (sonst verschwinden Leerzeichen)
+    const normalizedName = normalizeColorName(nameField.value, !!typing);
 
-    // Feld auf Englisch korrigieren
-    nameField.value = normalizedName;
+    if(!typing || (normalizedName !== nameField.value.trim() && !/\s$/.test(nameField.value))){
+        nameField.value = normalizedName;
+    }
 
     const key = normalizedName.toLowerCase();
 
@@ -2436,6 +2494,7 @@ function buildSortedStorage(containerId, prefix, count){
                 "pla basic": 2,
                 "pla matte": 3,
                 "pla silk": 4,
+                "pla pure": 4.5,
                 "pla translucent": 5,
                 "pla tough+": 6,
                 "pla+": 7,

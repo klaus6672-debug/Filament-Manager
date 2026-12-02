@@ -134,7 +134,7 @@ ZERO_TAG = re.compile(r"^0*$")
 SLOT_NAME = re.compile(r"^(.*\S)\s+Slot\s+(\d+)$")
 AMS_SLOT_RE = re.compile(r"^AMS-(\d+)-(\d+)$")
 AMS_UNITS = (1, 2, 3)
-VARIANTS = {"basic", "matte", "silk", "hf", "tough", "tough+", "translucent", "cf", "gf", "plus", "+", "lite", "metal", "sparkle", "marble", "galaxy"}
+VARIANTS = {"basic", "matte", "silk", "hf", "tough", "tough+", "translucent", "pure", "cf", "gf", "plus", "+", "lite", "metal", "sparkle", "marble", "galaxy"}
 COLOR_OK = 10      # Farbabstand (CIE-Lab ΔE), bis zu dem Farben als "gleich" gelten (Grau ↔ Braun ≈ 26, Blau ↔ Marine ≈ 21)
 COLOR_CAND = 30    # Farbabstand, bis zu dem eine Spule als Kandidat vorgeschlagen wird
 COLOR_NAME_SAME = 5  # Farbabstand, bis zu dem ein vorhandener Spulenname für die Live-Farbe übernommen wird
@@ -148,6 +148,8 @@ BAMBU_COLORS = {
     "translucent": {"#009FA1": "Teal", "#96D8AF": "Light Jade", "#0047BB": "Blue", "#F5DBAB": "Mellow Yellow",
                     "#8344B0": "Purple", "#F5B6CD": "Cherry Pink", "#F74E02": "Orange", "#B8CDE9": "Ice Blue",
                     "#B50011": "Red", "#B8ACD6": "Lavender"},
+    "pure": {"#FFFFFF": "Pure White", "#000000": "Absolute Black", "#A4DBE8": "Baby Blue", "#F7CED7": "Milky Pink",
+             "#FFB673": "Apricot"},
     "silk": {"#FFC600": "Silk Gold", "#97999B": "Silk Silver", "#5E4B3C": "Silk Copper", "#147BD1": "Silk Blue"},
     "basic": {
         "#FFFFFF": "Jade White", "#EC008C": "Magenta", "#E4BD68": "Gold", "#3F8E43": "Mistletoe Green", "#C12E1F": "Red",
