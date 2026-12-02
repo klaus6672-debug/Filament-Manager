@@ -711,7 +711,7 @@ letter-spacing:1px;
                 <form id="slotForm" onsubmit="return submitSlotForm(event)">
                     <input id="manufacturer" name="manufacturer" list="manufacturerList" autocomplete="off" placeholder="Hersteller" onchange="normalizeManufacturerField()" oninput="updateEmptySpoolWeight(); updateNetFilamentWeight();">
 
-                    <select id="material" name="material">
+                    <select id="material" name="material" onchange="if((document.getElementById('color_name')||{}).value) applyHexFromColorName();">
                         <option selected>PLA Basic</option>
                         <option>PLA Silk</option>
                         <option>PLA Pure</option>
@@ -853,7 +853,7 @@ letter-spacing:1px;
             <div class="rack-head">
                 <div>
                     <div class="rack-title">Hauptlager</div>
-                    <div class="rack-sub">120 Plätze</div>
+                    <div class="rack-sub" id="mainSub">140 Plätze</div>
                 </div>
                 <div class="small-note">Seite 2</div>
             </div>
@@ -1013,6 +1013,7 @@ function knownColorNames(){
     const names = new Set();
     Object.values(slotsData || {}).forEach(it => { if(it && it.color_name) names.add(String(it.color_name).trim()); });
     Object.keys(typeof colorHexMap !== "undefined" ? colorHexMap : {}).forEach(k => names.add(titleCaseWords(k)));
+    Object.values(typeof BAMBU_HEX !== "undefined" ? BAMBU_HEX : {}).forEach(t => Object.keys(t).forEach(k => names.add(titleCaseWords(k))));
     return Array.from(names).filter(Boolean).sort((a, b) => a.localeCompare(b));
 }
 function refreshSuggestions(){
@@ -2250,6 +2251,18 @@ function normalizeColorName(name, strict){
     }
     return raw;
 }
+/* Offizielle Bambu-Farbnamen -> Hex je Variante (aus den Hex-Code-Tabellen von Bambu Lab) */
+const BAMBU_HEX = {"tough+": {"white": "#FFFFFF", "gray": "#AFB1AE", "black": "#000000", "silver": "#959698", "yellow": "#F4D53F", "cyan": "#009BD8", "orange": "#DC3A27"}, "translucent": {"teal": "#009FA1", "light jade": "#96D8AF", "blue": "#0047BB", "mellow yellow": "#F5DBAB", "purple": "#8344B0", "cherry pink": "#F5B6CD", "orange": "#F74E02", "ice blue": "#B8CDE9", "red": "#B50011", "lavender": "#B8ACD6"}, "pure": {"pure white": "#FFFFFF", "absolute black": "#000000", "baby blue": "#A4DBE8", "milky pink": "#F7CED7", "apricot": "#FFB673"}, "silk": {"silk gold": "#FFC600", "silk silver": "#97999B", "silk copper": "#5E4B3C", "silk blue": "#147BD1"}, "basic": {"jade white": "#FFFFFF", "magenta": "#EC008C", "gold": "#E4BD68", "mistletoe green": "#3F8E43", "red": "#C12E1F", "purple": "#5E43B7", "beige": "#F7E6DE", "pink": "#F55A74", "sunflower yellow": "#FEC600", "bronze": "#847D48", "turquoise": "#00B1B7", "indigo purple": "#482960", "light gray": "#D1D3D5", "hot pink": "#F5547C", "yellow": "#F4EE2A", "cocoa brown": "#6F5034", "cyan": "#0086D6", "blue gray": "#5B6579", "silver": "#A6A9AA", "orange": "#FF6A13", "bright green": "#BECF00", "brown": "#9D432C", "blue": "#0A2989", "dark gray": "#545454", "gray": "#8E9089", "pumpkin orange": "#FF9016", "bambu green": "#00AE42", "maroon red": "#9D2235", "cobalt blue": "#0056B8", "black": "#000000", "ivory white": "#F2FEDE"}, "matte": {"ivory white": "#F2FEDE", "bone white": "#CBC6B8", "desert tan": "#E8DBB7", "latte brown": "#D3B7A7", "caramel": "#AE835B", "terracotta": "#B15533", "dark brown": "#7D6556", "dark chocolate": "#4D3324", "lilac purple": "#AE96D4", "sakura pink": "#E8AFCF", "mandarin orange": "#F99963", "lemon yellow": "#F7D959", "plum": "#950051", "scarlet red": "#DE4343", "dark red": "#BB3D43", "dark green": "#68724D", "grass green": "#61C680", "apple green": "#C2E189", "ice blue": "#A3D8E1", "sky blue": "#56B7E6", "marine blue": "#0078BF", "dark blue": "#042F56", "ash gray": "#9B9EA0", "nardo gray": "#757575", "charcoal": "#000000"}};
+function bambuHexFor(name, material){
+    const key = String(name || "").trim().toLowerCase();
+    if(!key) return "";
+    const tokens = String(material || "").toLowerCase().split(/\s+/);
+    const variant = tokens.find(t => BAMBU_HEX[t]);
+    if(variant && BAMBU_HEX[variant][key]) return BAMBU_HEX[variant][key];
+    // Material ohne eigene Tabelle: nur nehmen, wenn der Name eindeutig ist
+    const hits = Array.from(new Set(Object.values(BAMBU_HEX).map(t => t[key]).filter(Boolean)));
+    return hits.length === 1 ? hits[0] : "";
+}
 const colorHexMap = {
     // neutrals
     "black":"#111111",
@@ -2329,17 +2342,19 @@ function applyHexFromColorName(typing){
     const nameField = document.getElementById("color_name");
     if(!nameField) return;
 
-    // Beim Tippen nur bekannte Namen angleichen, nichts umformen (sonst verschwinden Leerzeichen)
+    // Beim Tippen nur den Farbcode nachführen, den Text nicht umschreiben (sonst verschwinden Leerzeichen)
     const normalizedName = normalizeColorName(nameField.value, !!typing);
 
-    if(!typing || (normalizedName !== nameField.value.trim() && !/\s$/.test(nameField.value))){
+    // Der Text im Feld wird erst beim Verlassen des Feldes angeglichen (onchange), nicht mitten im Tippen
+    if(!typing){
         nameField.value = normalizedName;
     }
 
     const key = normalizedName.toLowerCase();
 
-    if(colorHexMap[key]){
-        const hex = colorHexMap[key];
+    const officialHex = bambuHexFor(normalizedName, document.getElementById("material").value);
+    if(officialHex || colorHexMap[key]){
+        const hex = officialHex || colorHexMap[key];
 
         document.getElementById("color").value = hex;
         document.getElementById("colorHex").value = hex.toUpperCase();
@@ -2743,8 +2758,10 @@ const DEFAULT_LAYOUT = {
         C: {enabled: true, slots: 6, name: "Regal C"},
         D: {enabled: true, slots: 12, name: "Lager D · Angefangene Spulen"}
     },
-    ams_units: 3
+    ams_units: 3,
+    main_slots: 140
 };
+const MAIN_OPTIONS = [60, 80, 100, 120, 140, 160, 180, 200, 240, 300];
 let layoutData = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
 
 async function loadLayout(){
@@ -2764,7 +2781,9 @@ async function loadLayout(){
 function renderRacks(){
     const area = document.getElementById("rackArea");
     area.innerHTML = "";
-    let slotTotal = 120;  // Hauptlager
+    let slotTotal = layoutData.main_slots || 140;  // Hauptlager
+    const mainSub = document.getElementById("mainSub");
+    if(mainSub) mainSub.textContent = slotTotal + " Plätze";
     let racks = 0;
     RACK_IDS.forEach(id => {
         const cfg = layoutData.racks[id];
@@ -2800,6 +2819,9 @@ function toggleLayoutPanel(){
             <input type="text" id="lay-name-${id}" value="${amsEsc(c.name)}" maxlength="40" placeholder="Name">
             <select id="lay-slots-${id}">${opts(c.slots)}</select></div>`;
     });
+    html += `<div class="layout-row"><label>H</label>
+        <span class="layout-note" style="margin:0">Hauptlager (Seite 2)</span>
+        <select id="lay-main">${MAIN_OPTIONS.map(n => `<option value="${n}"${n === layoutData.main_slots ? " selected" : ""}>${n} Plätze</option>`).join("")}</select></div>`;
     html += `<div class="layout-row"><label>AMS</label>
         <span class="layout-note" style="margin:0">Anzahl angezeigter AMS</span>
         <select id="lay-ams">${[0, 1, 2, 3].map(n => `<option value="${n}"${n === layoutData.ams_units ? " selected" : ""}>${n}</option>`).join("")}</select></div>`;
@@ -2819,7 +2841,7 @@ async function saveLayout(){
             name: document.getElementById("lay-name-" + id).value.trim()
         };
     });
-    const {ok, data} = await apiSend("POST", "api/layout", {racks, ams_units: parseInt(document.getElementById("lay-ams").value, 10)});
+    const {ok, data} = await apiSend("POST", "api/layout", {racks, ams_units: parseInt(document.getElementById("lay-ams").value, 10), main_slots: parseInt(document.getElementById("lay-main").value, 10)});
     if(!ok){ alert(data.error || "Speichern fehlgeschlagen."); return; }
     window.location.reload();
 }
@@ -2834,7 +2856,7 @@ document.getElementById("kpiWeight").textContent = weight + " g";
 
 renderRacks();
 slotsDataSorted = sortSlotsByMaterialAndColor(slotsData);
-buildSortedStorage("gridH", "H", 120);
+buildSortedStorage("gridH", "H", layoutData.main_slots || 140);
 
 updateEmptySpoolWeight();
 updateNetFilamentWeight();

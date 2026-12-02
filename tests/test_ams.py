@@ -339,3 +339,17 @@ def test_parking_follows_the_layout(client):
         client.delete(f"/api/slots/D{i}")
     client.post("/api/layout", json=layout_body(D={"enabled": False}))
     assert client.post("/api/ams/apply", json={"slot": "AMS-3-1", "kind": "park"}).json()["parked_to"] == "H1"   # D ausgeblendet
+
+
+def test_main_storage_size_is_configurable_and_protects_occupied_slots(client):
+    assert client.get("/api/layout").json()["main_slots"] == 140
+    put(client, "H130", "PLA", "#111111")
+    body = layout_body()
+    body["main_slots"] = 120
+    r = client.post("/api/layout", json=body)
+    assert r.status_code == 409 and "H130" in r.json()["error"]       # belegt -> Verkleinern nicht erlaubt
+    body["main_slots"] = 55
+    assert client.post("/api/layout", json=body).status_code == 422   # nur feste Stufen
+    body["main_slots"] = 200
+    assert client.post("/api/layout", json=body).status_code == 200
+    assert client.get("/api/layout").json()["main_slots"] == 200

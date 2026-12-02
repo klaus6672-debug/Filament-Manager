@@ -433,6 +433,8 @@ def build_ams(states, conn):
 
 RACK_IDS = ("A", "B", "C", "D")
 SLOT_OPTIONS = (6, 12, 18)
+MAIN_OPTIONS = (60, 80, 100, 120, 140, 160, 180, 200, 240, 300)
+DEFAULT_MAIN_SLOTS = 140
 DEFAULT_LAYOUT = {
     "racks": {
         "A": {"enabled": True, "slots": 18, "name": "Regal A"},
@@ -441,6 +443,7 @@ DEFAULT_LAYOUT = {
         "D": {"enabled": True, "slots": 12, "name": "Lager D · Angefangene Spulen"},
     },
     "ams_units": 3,
+    "main_slots": DEFAULT_MAIN_SLOTS,
 }
 
 
@@ -450,7 +453,7 @@ def load_layout(conn):
         saved = json.loads(get_setting(conn, "layout", "{}"))
     except ValueError:
         saved = {}
-    layout = {"racks": {}, "ams_units": DEFAULT_LAYOUT["ams_units"]}
+    layout = {"racks": {}, "ams_units": DEFAULT_LAYOUT["ams_units"], "main_slots": DEFAULT_MAIN_SLOTS}
     for rid in RACK_IDS:
         base, mine = DEFAULT_LAYOUT["racks"][rid], (saved.get("racks") or {}).get(rid) or {}
         slots = mine.get("slots")
@@ -459,6 +462,9 @@ def load_layout(conn):
             "slots": slots if slots in SLOT_OPTIONS else base["slots"],
             "name": (str(mine.get("name") or "").strip()[:40]) or base["name"],
         }
+    main = saved.get("main_slots")
+    if main in MAIN_OPTIONS:
+        layout["main_slots"] = main
     units = saved.get("ams_units")
     if isinstance(units, int) and 0 <= units <= len(AMS_UNITS):
         layout["ams_units"] = units
@@ -474,6 +480,7 @@ class RackIn(BaseModel):
 class LayoutIn(BaseModel):
     racks: dict[str, RackIn]
     ams_units: int = Field(default=3, ge=0, le=3)
+    main_slots: int = Field(default=DEFAULT_MAIN_SLOTS)
 
 
 def layout_conflicts(conn, layout):
@@ -481,6 +488,11 @@ def layout_conflicts(conn, layout):
     blocked = []
     for row in conn.execute("SELECT slot FROM filaments").fetchall():
         slot = row["slot"]
+        m = re.fullmatch(r"H(\d+)", slot)
+        if m:
+            if int(m.group(1)) >= layout["main_slots"]:
+                blocked.append(slot)
+            continue
         m = re.fullmatch(r"([A-D])(\d+)", slot)
         if m:
             cfg = layout["racks"][m.group(1)]
@@ -646,10 +658,10 @@ def _live_tray(slot, conn):
 
 
 def _free_storage_slot(conn):
-    """Erster freier Platz zum Auslagern: Lager D (falls eingeblendet, mit eingestellter Fächerzahl), danach Hauptlager H0 … H119."""
+    """Erster freier Platz zum Auslagern: Lager D (falls eingeblendet, mit eingestellter Fächerzahl), danach das Hauptlager H0 …"""
     used = {r["slot"] for r in conn.execute("SELECT slot FROM filaments").fetchall()}
     rack_d = load_layout(conn)["racks"]["D"]
-    areas = ([("D", rack_d["slots"])] if rack_d["enabled"] else []) + [("H", 120)]
+    areas = ([("D", rack_d["slots"])] if rack_d["enabled"] else []) + [("H", load_layout(conn)["main_slots"])]
     return next((f"{p}{i}" for p, n in areas for i in range(n) if f"{p}{i}" not in used), None)
 
 
@@ -772,6 +784,7 @@ def get_layout():
     with db() as conn:
         layout = load_layout(conn)
     layout["slot_options"] = list(SLOT_OPTIONS)
+    layout["main_options"] = list(MAIN_OPTIONS)
     return layout
 
 
@@ -781,6 +794,8 @@ def set_layout(item: LayoutIn):
         return JSONResponse({"error": "Es müssen genau die Lager A, B, C und D angegeben werden."}, status_code=422)
     if any(r.slots not in SLOT_OPTIONS for r in item.racks.values()):
         return JSONResponse({"error": "Erlaubt sind 6, 12 oder 18 Fächer."}, status_code=422)
+    if item.main_slots not in MAIN_OPTIONS:
+        return JSONResponse({"error": "Ungültige Größe des Hauptlagers."}, status_code=422)
     layout = {
         "racks": {
             rid: {
@@ -791,6 +806,7 @@ def set_layout(item: LayoutIn):
             for rid in RACK_IDS
         },
         "ams_units": item.ams_units,
+        "main_slots": item.main_slots,
     }
     with db() as conn:
         blocked = layout_conflicts(conn, layout)

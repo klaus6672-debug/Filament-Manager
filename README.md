@@ -1,6 +1,6 @@
 # Filament Manager
 
-Filamentlager mit Regal-Ansicht (bis zu vier frei einstellbare Lager A–D mit 6, 12 oder 18 Fächern, bis zu 3× AMS, Hauptlager mit 120 Plätzen), QR-Labels als PDF, Barcode-/QR-Scan mit der Kamera,
+Filamentlager mit Regal-Ansicht (bis zu vier frei einstellbare Lager A–D mit 6, 12 oder 18 Fächern, bis zu 3× AMS, Hauptlager einstellbar (60–300 Plätze, Standard 140)), QR-Labels als PDF, Barcode-/QR-Scan mit der Kamera,
 Statistik und CSV-Import/-Export. Läuft als **installierbare App auf Handy und PC** (PWA), als **Docker-Container** und
 als **Home-Assistant-Add-on**. Die Daten liegen in einer SQLite-Datei (`filament.db`) auf deinem eigenen Rechner.
 
