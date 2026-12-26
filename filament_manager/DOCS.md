@@ -58,3 +58,11 @@ Der Filament Manager erkennt das automatisch und bietet statt der Live-Kamera de
 Wer die Live-Kamera möchte, hat diese Möglichkeiten:
 - HA oder den Filament Manager über HTTPS aufrufen (Nabu Casa, eigene Domain mit Nginx Proxy Manager, oder die Docker-Variante mit Caddy unter `https://<IP>:8443`).
 - Nur zum Testen in Chrome: `chrome://flags/#unsafely-treat-insecure-origin-as-secure` öffnen, die Adresse eintragen und auf „Enabled“ stellen.
+
+## Import aus der App „Spool Reader“
+
+Spool Reader liest die NFC-Tags von Bambu-Spulen und zeigt Material, Farbe, Farbcode und weitere Daten. Die App exportiert ihre Bibliothek als CSV-Datei.
+Im Filament Manager öffnet der Button **„📋 Spool Reader“** ein Feld: **„CSV aus Spool Reader wählen“**, dann die gewünschte Spule antippen (die zuletzt gescannte steht oben). Hersteller, Material, Farbname (offizieller Bambu-Name), Farbcode und Gewicht werden ins Formular übernommen. Danach nur noch Slot wählen und speichern.
+Alternativ lässt sich auch kopierter Text der Spule einfügen.
+
+**Über das Android-Teilen-Menü:** Ist der Filament Manager als App installiert (Chrome: „Zur Startseite hinzufügen“ / „App installieren“), erscheint er im Teilen-Menü von Android. Die exportierte CSV-Datei in der Dateien-App antippen → Teilen → Filament Manager: Die Spulen werden direkt angezeigt (bei nur einer Spule sofort ins Formular übernommen). Auch geteilter Text wird erkannt.

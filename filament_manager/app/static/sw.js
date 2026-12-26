@@ -3,7 +3,7 @@
 //  - Die Slot-Daten werden bei jeder erfolgreichen Abfrage zwischengespeichert; ohne Verbindung
 //    zeigt die App den letzten Stand (nur lesen). Änderungen brauchen immer eine Serververbindung.
 // Bei einer neuen App-Version die Zahl bei VERSION erhöhen.
-const VERSION = 18;
+const VERSION = 21;
 const SHELL_CACHE = `fm-shell-${VERSION}`;
 const DATA_CACHE = "fm-data";
 const BASE = self.registration.scope;
@@ -69,8 +69,27 @@ async function cacheFirst(request) {
   return res;
 }
 
+// Android "Teilen" -> Filament Manager: Datei oder Text zwischenspeichern, dann die App öffnen (sie liest den Zwischenspeicher)
+async function handleShare(request) {
+  try {
+    const form = await request.formData();
+    const cache = await caches.open("fm-share");
+    const file = form.get("file");
+    if (file && typeof file !== "string" && file.size) {
+      await cache.put("shared-file", new Response(file, { headers: { "Content-Type": file.type || "text/csv" } }));
+    }
+    const text = ["title", "text", "url"].map((k) => form.get(k)).filter((v) => typeof v === "string" && v).join("\n");
+    if (text) await cache.put("shared-text", new Response(text, { headers: { "Content-Type": "text/plain" } }));
+  } catch (e) { /* App öffnet sich trotzdem */ }
+  return Response.redirect(new URL("./?shared=1", BASE).href, 303);
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
+  if (request.method === "POST" && new URL(request.url).pathname.endsWith("/share-target")) {
+    event.respondWith(handleShare(request));
+    return;
+  }
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;

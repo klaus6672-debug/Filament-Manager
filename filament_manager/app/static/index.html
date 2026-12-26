@@ -753,6 +753,21 @@ letter-spacing:1px;
                 <div class="button-row">
                     <button class="scan" type="button" onclick="startScanner()">📷 Scan</button>
                     <button class="print" type="button" onclick="printLabel()">QR Label PDF</button>
+                    <button class="scan" type="button" onclick="toggleSpoolImport()">📋 Spool Reader</button>
+                </div>
+
+                <div id="spoolImport" hidden style="margin:8px 0;">
+                    <div class="hint" style="margin-bottom:6px;">In der App <b>Spool Reader</b> die Bibliothek als <b>CSV exportieren</b> und hier auswählen. Danach die Spule antippen, die übernommen werden soll. (Alternativ Text einfügen.)</div>
+                    <button class="csvimport" type="button" onclick="document.getElementById('spoolCsvFile').click()">📂 CSV aus Spool Reader wählen</button>
+                    <input type="file" id="spoolCsvFile" accept=".csv,text/csv,text/plain" style="display:none" onchange="loadSpoolCsv(this)">
+                    <div id="spoolCsvList" style="margin:8px 0;"></div>
+                    <textarea id="spoolImportText" rows="6" placeholder="Hier einfügen …" style="width:100%; box-sizing:border-box;"></textarea>
+                    <div style="display:flex; gap:8px; margin-top:6px;">
+                        <button class="action" type="button" onclick="applySpoolImport()">Übernehmen</button>
+                        <button class="label-secondary" type="button" onclick="pasteSpoolImport()">Aus Zwischenablage</button>
+                        <button class="label-secondary" type="button" onclick="toggleSpoolImport()">Schließen</button>
+                    </div>
+                    <div class="hint" id="spoolImportStatus" aria-live="polite"></div>
                 </div>
 
                 <div class="label-toolbar">
@@ -1649,6 +1664,213 @@ function applyFilamentData(data){
 updateEmptySpoolWeight();
 updateNetFilamentWeight();
 }
+
+/* ---------- Import aus der App "Spool Reader" (liest Bambu-NFC-Tags): Text einfügen -> Formular füllen ---------- */
+function toggleSpoolImport(){
+    const box = document.getElementById("spoolImport");
+    box.hidden = !box.hidden;
+    if(!box.hidden){
+        document.getElementById("spoolImportStatus").textContent = "";
+        document.getElementById("spoolImportText").focus();
+    }
+}
+
+async function pasteSpoolImport(){
+    const status = document.getElementById("spoolImportStatus");
+    try{
+        const text = await navigator.clipboard.readText();
+        document.getElementById("spoolImportText").value = text;
+        if(text) applySpoolImport();
+    }catch(e){
+        status.textContent = "Die Zwischenablage ist hier nicht lesbar. Bitte in das Feld lange tippen und „Einfügen“ wählen.";
+    }
+}
+
+const SPOOL_LABELS = {
+    colorCode: /^(bambu[-\s]?farbcode|bambu color code|farbcode|color code)\b[:\s]*(.*)$/i,
+    materialId: /^(material[-\s]?id)\b[:\s]*(.*)$/i,
+    variantId: /^(varianten[-\s]?id|variant[-\s]?id)\b[:\s]*(.*)$/i,
+    spoolId: /^(spulen[-\s]?id|spool[-\s]?id|tray[-\s]?uid)\b[:\s]*(.*)$/i
+};
+
+function parseSpoolReaderText(text){
+    const lines = String(text || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const out = {};
+    const used = new Set();
+
+    // Felder mit Beschriftung: "Label: Wert", "Label Wert" oder Wert in der nächsten Zeile
+    lines.forEach((line, i) => {
+        for(const [key, re] of Object.entries(SPOOL_LABELS)){
+            const m = line.match(re);
+            if(!m || out[key]) continue;
+            let value = (m[2] || "").trim();
+            used.add(i);
+            if(!value && lines[i + 1] && !Object.values(SPOOL_LABELS).some(r => r.test(lines[i + 1]))){
+                value = lines[i + 1];
+                used.add(i + 1);
+            }
+            if(value) out[key] = value;
+        }
+    });
+
+    const hexMatch = String(text).match(/#([0-9a-f]{6})(?:[0-9a-f]{2})?\b/i);
+    if(hexMatch) out.hex = "#" + hexMatch[1].toUpperCase();
+
+    const weightMatch = String(text).match(/(\d{2,4})\s*g\b/i);
+    if(weightMatch) out.weight = parseInt(weightMatch[1], 10);
+
+    // Überschrift (Material) und Farbname stehen oben: erste und zweite freie Zeile
+    const free = lines.filter((l, i) => !used.has(i) && !/^(gespeichert|#?[0-9a-f]{6}|scannen|bibliothek)$/i.test(l));
+    const head = free.find(l => /\b(PLA|PETG|ABS|ASA|TPU|PVA|PA|PC)\b/i.test(l) && !/·/.test(l)) || free.find(l => /\b(PLA|PETG|ABS|ASA|TPU|PVA)\b/i.test(l)) || "";
+    out.title = head;
+    const after = free[free.indexOf(head) + 1] || "";
+    if(after && !/·|\d\s*(mm|g|°c|m|h)\b/i.test(after) && !/^(düse|druckbett|trocknen|länge|produziert)/i.test(after)) out.colorText = after;
+    if(/bambu/i.test(text) || /^GF/i.test(out.materialId || "")) out.manufacturer = "Bambu";
+    return out;
+}
+
+function spoolMaterialFromTitle(title){
+    const t = String(title || "").toLowerCase()
+        .replace(/transluzent/g, "translucent").replace(/\bmatt\b/g, "matte")
+        .replace(/silk\s*\+/g, "silk").replace(/tough\s*\+/g, "tough+").replace(/\s+/g, " ");
+    const options = Array.from(document.getElementById("material").options).map(o => o.value)
+        .sort((a, b) => b.length - a.length);
+    return options.find(o => t.includes(o.toLowerCase())) || "";
+}
+
+function spoolOfficialColor(material, hex){
+    const variant = String(material || "").toLowerCase().split(/\s+/).find(t => BAMBU_HEX[t]);
+    if(!variant || !hex) return "";
+    const hit = Object.entries(BAMBU_HEX[variant]).find(([, h]) => h.toUpperCase() === hex.toUpperCase());
+    return hit ? titleCaseWords(hit[0]) : "";
+}
+
+function fillFromSpool(data){
+    const status = document.getElementById("spoolImportStatus");
+    const material = spoolMaterialFromTitle(data.title);
+    const colorName = spoolOfficialColor(material, data.hex) || normalizeColorName(data.colorText || "", true);
+    applyFilamentData({manufacturer: data.manufacturer || "", material, color_name: colorName, color_hex: data.hex || ""});
+    if(data.weight){
+        // Bruttogewicht = Filament + Leerspule, damit das Filamentgewicht stimmt
+        const empty = parseInt(document.getElementById("empty_spool_weight").value || "0", 10) || 0;
+        document.getElementById("gross_weight").value = String(data.weight + empty);
+        updateNetFilamentWeight();
+    }
+    const parts = [];
+    if(material) parts.push(material); else if(data.title) parts.push("Material „" + data.title + "“ nicht in der Liste, bitte wählen");
+    if(colorName) parts.push(colorName);
+    if(data.hex) parts.push(data.hex);
+    if(data.weight) parts.push(data.weight + " g");
+    status.textContent = "Übernommen: " + parts.join(" · ") + ". Bitte Slot wählen und speichern.";
+}
+
+function applySpoolImport(){
+    const status = document.getElementById("spoolImportStatus");
+    const data = parseSpoolReaderText(document.getElementById("spoolImportText").value);
+    if(!data.title && !data.hex){
+        status.textContent = "Im Text wurde nichts erkannt. Bitte die Angaben der Spule aus Spool Reader kopieren (Material, Farbe, Farbcode).";
+        return;
+    }
+    fillFromSpool(data);
+}
+
+/* CSV-Export der Spool-Reader-Bibliothek (Spalten: name;colorName;type;color;weight;...;materialId;variantId;trayUid;...;scannedAt) */
+function parseSpoolCsv(text){
+    const rows = String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/).filter(l => l.trim());
+    if(rows.length < 2) return [];
+    const split = line => {
+        const cells = []; let cur = "", quoted = false;
+        for(const ch of line){
+            if(ch === '"') quoted = !quoted;
+            else if(ch === ";" && !quoted) { cells.push(cur); cur = ""; }
+            else cur += ch;
+        }
+        cells.push(cur);
+        return cells.map(c => c.trim());
+    };
+    const head = split(rows[0]).map(h => h.toLowerCase());
+    const col = name => head.indexOf(name.toLowerCase());
+    return rows.slice(1).map(line => {
+        const c = split(line);
+        const get = name => (col(name) >= 0 ? c[col(name)] || "" : "");
+        const hexRaw = get("color").replace("#", "");
+        return {
+            title: get("name") || get("type"),
+            colorText: get("colorName"),
+            hex: /^[0-9a-f]{6}/i.test(hexRaw) ? "#" + hexRaw.slice(0, 6).toUpperCase() : "",
+            weight: parseInt(get("weight"), 10) || 0,
+            materialId: get("materialId"),
+            produced: get("produced"),
+            scannedAt: parseInt(get("scannedAt"), 10) || 0,
+            manufacturer: /^GF/i.test(get("materialId")) ? "Bambu" : ""
+        };
+    }).filter(r => r.title || r.hex).sort((a, b) => b.scannedAt - a.scannedAt);   // zuletzt gescannt zuerst
+}
+
+function showSpoolList(spools){
+    const status = document.getElementById("spoolImportStatus");
+    const list = document.getElementById("spoolCsvList");
+    list.innerHTML = "";
+    if(!spools.length){
+        status.textContent = "In der Datei wurden keine Spulen gefunden.";
+        return;
+    }
+    if(spools.length === 1){
+        fillFromSpool(spools[0]);   // nur eine Spule: direkt übernehmen
+        return;
+    }
+    status.textContent = spools.length + " Spule(n) gefunden. Antippen zum Übernehmen:";
+    spools.forEach(sp => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "label-secondary";
+        b.style.cssText = "display:flex; align-items:center; gap:10px; width:100%; text-align:left; margin:4px 0;";
+        const dot = document.createElement("span");
+        dot.style.cssText = "width:18px; height:18px; border-radius:50%; border:1px solid #888; flex:none; background:" + (sp.hex || "#ccc");
+        const label = document.createElement("span");
+        label.textContent = [sp.title, sp.colorText, sp.weight ? sp.weight + " g" : "", sp.produced].filter(Boolean).join(" · ");
+        b.appendChild(dot); b.appendChild(label);
+        b.onclick = () => fillFromSpool(sp);
+        list.appendChild(b);
+    });
+}
+
+function loadSpoolCsv(input){
+    const file = input.files && input.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = () => showSpoolList(parseSpoolCsv(reader.result));
+    reader.readAsText(file, "utf-8");
+    input.value = "";
+}
+
+// Über das Android-Teilen-Menü geteilte Datei/Text (vom Service Worker zwischengespeichert) übernehmen
+async function handleSharedImport(){
+    if(!/[?&]shared=1/.test(location.search) || !window.caches) return;
+    try{
+        history.replaceState(null, "", location.pathname);
+        const cache = await caches.open("fm-share");
+        const fileRes = await cache.match("shared-file");
+        const textRes = await cache.match("shared-text");
+        const fileText = fileRes ? await fileRes.text() : "";
+        const sharedText = textRes ? await textRes.text() : "";
+        await cache.delete("shared-file"); await cache.delete("shared-text");
+        if(!fileText && !sharedText) return;
+        document.getElementById("spoolImport").hidden = false;
+        const status = document.getElementById("spoolImportStatus");
+        const csvLike = t => /;/.test(t) && /(^|\n)\s*name;/i.test(t);
+        const source = fileText || sharedText;
+        if(csvLike(source)){
+            showSpoolList(parseSpoolCsv(source));
+        }else{
+            document.getElementById("spoolImportText").value = source;
+            applySpoolImport();
+        }
+    }catch(e){
+        document.getElementById("spoolImportStatus").textContent = "Das Geteilte konnte nicht gelesen werden.";
+    }
+}
+
 function parseTextBarcode(rawText){
     const upper = String(rawText || "").toUpperCase();
 
@@ -2867,6 +3089,7 @@ try{
     const pending = sessionStorage.getItem("fm_prefill");
     if(pending){ sessionStorage.removeItem("fm_prefill"); prefillManual(JSON.parse(pending)); }
 }catch(e){}
+handleSharedImport();
 loadAms();
 setInterval(() => {
     const box = document.getElementById("amsLive");
