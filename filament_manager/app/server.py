@@ -122,6 +122,21 @@ class SlotIn(BaseModel):
     tag_uid: str | None = Field(default=None, max_length=40)
 
 
+class BulkItem(BaseModel):
+    uid: str = Field(default="", max_length=64)     # Kennung der Spule (Spool Reader), merkt sich bereits importierte
+    material: str = Field(min_length=1, max_length=40)
+    color: str = Field(default="#888888", max_length=32)
+    color_name: str = Field(default="", max_length=60)
+    manufacturer: str = Field(default="", max_length=60)
+    weight: int = Field(default=0, ge=0, le=100000)
+
+
+class BulkIn(BaseModel):
+    target: str = Field(default="H", pattern=r"^[A-DH]$")      # Hauptlager (H) oder Lager A–D
+    items: list[BulkItem] = Field(min_length=1, max_length=300)
+    force: bool = False                                        # auch bereits importierte Spulen speichern
+
+
 class MoveIn(BaseModel):
     from_slot: str = Field(min_length=1, max_length=32)
     to_slot: str = Field(min_length=1, max_length=32)
@@ -777,6 +792,58 @@ def ams_map(item: AmsMapIn):
         saved[str(item.unit)] = item.name
         conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('ams_map', ?)", (json.dumps(saved),))
     return {"ok": True}
+
+
+def _known_uids(conn):
+    try:
+        return set(json.loads(get_setting(conn, "imported_uids", "[]")))
+    except ValueError:
+        return set()
+
+
+@app.get("/api/import/known")
+def import_known():
+    with db() as conn:
+        return {"uids": sorted(_known_uids(conn))}
+
+
+@app.post("/api/import/bulk")
+def import_bulk(item: BulkIn):
+    """Mehrere Spulen (z. B. eine Lieferung aus Spool Reader) in die nächsten freien Plätze eines Lagers speichern."""
+    with db() as conn:
+        layout = load_layout(conn)
+        if item.target == "H":
+            size, label = layout["main_slots"], "Hauptlager"
+        else:
+            cfg = layout["racks"][item.target]
+            if not cfg["enabled"]:
+                return JSONResponse({"error": f"{cfg['name']} ist ausgeblendet."}, status_code=409)
+            size, label = cfg["slots"], cfg["name"]
+        known = _known_uids(conn)
+        todo, skipped = [], []
+        for it in item.items:
+            if it.uid and it.uid in known and not item.force:
+                skipped.append(it.uid)
+            else:
+                todo.append(it)
+        used = {r["slot"] for r in conn.execute("SELECT slot FROM filaments").fetchall()}
+        free = [f"{item.target}{i}" for i in range(size) if f"{item.target}{i}" not in used]
+        if len(todo) > len(free):
+            return JSONResponse(
+                {"error": f"{label}: nur {len(free)} freie Plätze, aber {len(todo)} Spulen. Nichts wurde gespeichert."},
+                status_code=409,
+            )
+        saved = []
+        for it, slot in zip(todo, free):
+            conn.execute(
+                "INSERT INTO filaments(slot, material, color, color_name, manufacturer, weight, tag_uid) VALUES (?, ?, ?, ?, ?, ?, NULL)",
+                (slot, it.material, it.color, it.color_name.strip(), it.manufacturer, it.weight),
+            )
+            saved.append({"uid": it.uid, "slot": slot, "material": it.material, "color_name": it.color_name})
+            if it.uid:
+                known.add(it.uid)
+        conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('imported_uids', ?)", (json.dumps(sorted(known)),))
+    return {"saved": saved, "skipped": skipped}
 
 
 @app.get("/api/layout")

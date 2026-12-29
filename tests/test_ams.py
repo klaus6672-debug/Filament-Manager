@@ -353,3 +353,31 @@ def test_main_storage_size_is_configurable_and_protects_occupied_slots(client):
     body["main_slots"] = 200
     assert client.post("/api/layout", json=body).status_code == 200
     assert client.get("/api/layout").json()["main_slots"] == 200
+
+
+def bulk(client, n, target="H", force=False, uid_prefix="u"):
+    items = [{"uid": f"{uid_prefix}{i}", "material": "PLA Basic", "color": "#FEC600", "color_name": "Sunflower Yellow",
+              "manufacturer": "Bambu", "weight": 1000} for i in range(n)]
+    return client.post("/api/import/bulk", json={"target": target, "items": items, "force": force})
+
+
+def test_bulk_import_fills_next_free_slots_and_remembers_known_spools(client):
+    put(client, "H0", "PLA", "#111111")
+    put(client, "H2", "PLA", "#111111")
+    r = bulk(client, 3)
+    assert r.status_code == 200
+    assert [s["slot"] for s in r.json()["saved"]] == ["H1", "H3", "H4"]          # Lücken zuerst
+    assert client.get("/api/slots").json()["slots"]["H3"]["color_name"] == "Sunflower Yellow"
+    again = bulk(client, 3)                                                       # gleiche Lieferung nochmal
+    assert again.json()["saved"] == [] and len(again.json()["skipped"]) == 3
+    assert sorted(client.get("/api/import/known").json()["uids"]) == ["u0", "u1", "u2"]
+    assert len(bulk(client, 1, force=True).json()["saved"]) == 1                  # bewusst doppelt
+
+
+def test_bulk_import_rack_target_and_capacity(client):
+    r = bulk(client, 7, target="B", uid_prefix="x")                               # Lager B hat 6 Plätze
+    assert r.status_code == 409 and "6 freie" in r.json()["error"]
+    assert client.get("/api/slots").json()["slots"] == {}                         # nichts halb gespeichert
+    assert bulk(client, 6, target="B", uid_prefix="y").status_code == 200
+    client.post("/api/layout", json=layout_body(C={"enabled": False}))
+    assert bulk(client, 1, target="C", uid_prefix="z").status_code == 409         # ausgeblendetes Lager

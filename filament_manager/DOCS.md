@@ -66,3 +66,5 @@ Im Filament Manager öffnet der Button **„📋 Spool Reader“** ein Feld: **�
 Alternativ lässt sich auch kopierter Text der Spule einfügen.
 
 **Über das Android-Teilen-Menü:** Ist der Filament Manager als App installiert (Chrome: „Zur Startseite hinzufügen“ / „App installieren“), erscheint er im Teilen-Menü von Android. Die exportierte CSV-Datei in der Dateien-App antippen → Teilen → Filament Manager: Die Spulen werden direkt angezeigt (bei nur einer Spule sofort ins Formular übernommen). Auch geteilter Text wird erkannt.
+
+**Lieferung in einem Rutsch einlagern:** Nach dem Öffnen der CSV (oder über Teilen) zeigt die Liste alle Spulen mit Häkchen. Unten wählst du das Ziel (Hauptlager oder ein eingeblendetes Lager mit Anzahl freier Plätze) und tippst auf „In freie Plätze speichern“. Die Spulen kommen der Reihe nach in die ersten freien Plätze (Lücken zuerst). Reicht der Platz nicht, wird nichts gespeichert. Bereits importierte Spulen merkt sich der Filament Manager (Spulen-ID) und markiert sie in der Liste als „schon importiert“ (ohne Häkchen), damit eine erneut exportierte Bibliothek nichts doppelt anlegt.

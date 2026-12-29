@@ -1800,6 +1800,7 @@ function parseSpoolCsv(text){
             hex: /^[0-9a-f]{6}/i.test(hexRaw) ? "#" + hexRaw.slice(0, 6).toUpperCase() : "",
             weight: parseInt(get("weight"), 10) || 0,
             materialId: get("materialId"),
+            uid: get("trayUid") || get("uid"),
             produced: get("produced"),
             scannedAt: parseInt(get("scannedAt"), 10) || 0,
             manufacturer: /^GF/i.test(get("materialId")) ? "Bambu" : ""
@@ -1807,7 +1808,20 @@ function parseSpoolCsv(text){
     }).filter(r => r.title || r.hex).sort((a, b) => b.scannedAt - a.scannedAt);   // zuletzt gescannt zuerst
 }
 
-function showSpoolList(spools){
+function spoolToItem(sp){
+    const material = spoolMaterialFromTitle(sp.title) || sp.title || "PLA";
+    const colorName = spoolOfficialColor(material, sp.hex) || normalizeColorName(sp.colorText || "", true);
+    return {uid: sp.uid || "", material, color: sp.hex || "#888888", color_name: colorName,
+            manufacturer: sp.manufacturer || "", weight: sp.weight || 0};
+}
+
+function freeSlotCount(prefix, size){
+    let n = 0;
+    for(let i = 0; i < size; i++) if(!slotsData[prefix + i]) n++;
+    return n;
+}
+
+async function showSpoolList(spools){
     const status = document.getElementById("spoolImportStatus");
     const list = document.getElementById("spoolCsvList");
     list.innerHTML = "";
@@ -1815,24 +1829,57 @@ function showSpoolList(spools){
         status.textContent = "In der Datei wurden keine Spulen gefunden.";
         return;
     }
-    if(spools.length === 1){
-        fillFromSpool(spools[0]);   // nur eine Spule: direkt übernehmen
-        return;
-    }
-    status.textContent = spools.length + " Spule(n) gefunden. Antippen zum Übernehmen:";
+    let known = [];
+    try{ const r = await fetch("api/import/known", {cache: "no-store"}); if(r.ok) known = (await r.json()).uids || []; }catch(e){}
+    const knownSet = new Set(known);
+    if(spools.length === 1) fillFromSpool(spools[0]);   // eine Spule: zusätzlich ins Formular übernehmen
+
+    const rows = [];
     spools.forEach(sp => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "label-secondary";
-        b.style.cssText = "display:flex; align-items:center; gap:10px; width:100%; text-align:left; margin:4px 0;";
+        const row = document.createElement("label");
+        row.style.cssText = "display:flex; align-items:center; gap:10px; margin:4px 0; cursor:pointer;";
+        const box = document.createElement("input");
+        const already = sp.uid && knownSet.has(sp.uid);
+        box.type = "checkbox";
+        box.checked = !already;
         const dot = document.createElement("span");
         dot.style.cssText = "width:18px; height:18px; border-radius:50%; border:1px solid #888; flex:none; background:" + (sp.hex || "#ccc");
-        const label = document.createElement("span");
-        label.textContent = [sp.title, sp.colorText, sp.weight ? sp.weight + " g" : "", sp.produced].filter(Boolean).join(" · ");
-        b.appendChild(dot); b.appendChild(label);
-        b.onclick = () => fillFromSpool(sp);
-        list.appendChild(b);
+        const text = document.createElement("span");
+        text.textContent = [sp.title, sp.colorText, sp.weight ? sp.weight + " g" : "", sp.produced].filter(Boolean).join(" · ") + (already ? "  (schon importiert)" : "");
+        if(already) text.style.opacity = ".6";
+        row.appendChild(box); row.appendChild(dot); row.appendChild(text);
+        list.appendChild(row);
+        rows.push({sp, box});
     });
+
+    // Ziel: Hauptlager oder eingeblendetes Lager A–D, mit Anzahl freier Plätze
+    const bar = document.createElement("div");
+    bar.style.cssText = "display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;";
+    const target = document.createElement("select");
+    const mainSize = layoutData.main_slots || 140;
+    target.innerHTML = `<option value="H">Hauptlager (${freeSlotCount("H", mainSize)} frei)</option>` +
+        RACK_IDS.filter(id => layoutData.racks[id].enabled)
+            .map(id => `<option value="${id}">${amsEsc(layoutData.racks[id].name)} (${freeSlotCount(id, layoutData.racks[id].slots)} frei)</option>`).join("");
+    const save = document.createElement("button");
+    save.type = "button"; save.className = "action";
+    const updateLabel = () => { save.textContent = "In freie Plätze speichern (" + rows.filter(r => r.box.checked).length + ")"; };
+    rows.forEach(r => r.box.addEventListener("change", updateLabel));
+    updateLabel();
+    save.onclick = async () => {
+        const chosen = rows.filter(r => r.box.checked).map(r => spoolToItem(r.sp));
+        if(!chosen.length){ status.textContent = "Keine Spule ausgewählt."; return; }
+        save.disabled = true;
+        const {ok, data} = await apiSend("POST", "api/import/bulk", {target: target.value, items: chosen, force: true});
+        save.disabled = false;
+        if(!ok){ status.textContent = data.error || "Speichern fehlgeschlagen."; return; }
+        alert(data.saved.length + " Spule(n) gespeichert:\n" + data.saved.map(x => x.slot + "  " + x.material + " " + x.color_name).join("\n"));
+        window.location.reload();
+    };
+    bar.appendChild(target); bar.appendChild(save);
+    list.appendChild(bar);
+    status.textContent = spools.length + " Spule(n) gefunden. Häkchen setzen und in freie Plätze speichern, oder eine Spule antippen und im Formular bearbeiten.";
+    // Antippen des Textes füllt zusätzlich das Formular (zum Bearbeiten)
+    rows.forEach(r => r.box.parentElement.querySelector("span:last-child").addEventListener("click", ev => { ev.preventDefault(); fillFromSpool(r.sp); }));
 }
 
 function loadSpoolCsv(input){
